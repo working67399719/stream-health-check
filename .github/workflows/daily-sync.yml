@@ -1,0 +1,77 @@
+name: stream-health-check
+on:
+  schedule:
+    - cron: "20 17 * * *"
+    - cron: "20 22 * * 0-4"
+    - cron: "20 3 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Job to run"
+        type: choice
+        options: [job-a, job-b, job-c]
+        default: job-c
+      test_minutes:
+        description: "Test mode: run immediately for N minutes (0 = normal window)"
+        type: string
+        default: "0"
+permissions:
+  contents: read
+concurrency:
+  group: daily-sync-${{ github.event.schedule }}-${{ inputs.job }}
+  cancel-in-progress: false
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve job
+        id: job
+        shell: bash
+        run: |
+          case "${{ github.event.schedule }}" in
+            "20 17 * * *")   echo "job=job-a" >> "$GITHUB_OUTPUT" ;;
+            "20 22 * * 0-4") echo "job=job-b" >> "$GITHUB_OUTPUT" ;;
+            "20 3 * * 1-5")  echo "job=job-c" >> "$GITHUB_OUTPUT" ;;
+            *)               echo "job=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
+          esac
+          echo "date_local=$(TZ=Asia/Hong_Kong date +%F)" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq p7zip-full
+      - name: Run sync
+        run: |
+          python sync_job.py \
+            --job "${{ steps.job.outputs.job }}" \
+            --test-minutes "${{ inputs.test_minutes || '0' }}"
+      - name: Pack encrypted archive
+        if: always()
+        env:
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        shell: bash
+        run: |
+          if [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "BACKUP_PASSPHRASE secret is not set; refusing to upload unencrypted output."
+            exit 1
+          fi
+          if [ ! -d out ] || [ -z "$(find out -type f -print -quit)" ]; then
+            echo "no output to pack"
+            exit 0
+          fi
+          archive="sync-${{ steps.job.outputs.date_local }}-${{ github.run_id }}.7z"
+          7z a -t7z -mhe=on -mx=0 -p"$BACKUP_PASSPHRASE" "$archive" out/ >/dev/null
+          echo "packed $archive"
+      - name: Upload archive
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-${{ steps.job.outputs.date_local }}-${{ github.run_id }}
+          path: sync-*.7z
+          retention-days: 14
+          if-no-files-found: warn
