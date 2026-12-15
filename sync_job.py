@@ -3,7 +3,7 @@
 
 Fetches numbered chunks from an upstream endpoint during fixed daily
 windows and writes them with a manifest for later reconciliation.
-Usage: sync_job.py --job {job-a,job-b,job-c} [--test-minutes N]
+Usage: sync_job.py --job {job-a,job-b,job-c,job-d} [--test-minutes N]
 All times Asia/Hong_Kong.
 """
 import argparse
@@ -29,6 +29,7 @@ UA = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
 CHANNEL = "903"
 API_CHANNEL = "2"
 LIVE_URL = f"https://www.881903.com/live/{CHANNEL}"
+SRC_D = "https://rthkradio2-live.akamaized.net/hls/live/2040078/radio2/index_64_a.m3u8"
 
 # job -> daily window (includes lead time and buffer)
 def window_for(job, day):
@@ -47,6 +48,10 @@ def window_for(job, day):
         if wd >= 5:
             return None
         return at(11, 45), at(14, 10)
+    if job == "job-d":
+        if wd >= 5:
+            return None
+        return at(20, 55), at(22, 10)
     raise ValueError(job)
 
 
@@ -149,7 +154,7 @@ class SyncWorker:
                 fh.write(content)
                 fh.flush(); os.fsync(fh.fileno())
             os.replace(tmp, path)
-            m = re.search(r"_(\d+)\.aac$", name)
+            m = re.search(r"(\d+)\.(?:aac|ts)$", name)
             rec = {"seg": name, "seq": int(m.group(1)) if m else None,
                    "duration": float(duration), "bytes": len(content),
                    "downloaded_at_hkt": datetime.now(TZ).isoformat()}
@@ -199,6 +204,44 @@ class SyncWorker:
                 if failures >= 3:
                     session = None
                     failures = 0
+                time.sleep(min(15, 2 * failures))
+
+
+    def worker_hls(self, wid):
+        """Plain HLS source: poll playlist, download new segments,
+        reconnect with backoff on any failure."""
+        session = requests.Session()
+        session.headers.update({"User-Agent": UA})
+        failures = 0
+        while time.time() < self.end_ts:
+            try:
+                resp = session.get(SRC_D, timeout=15)
+                resp.raise_for_status()
+                progressed = False
+                dur = 10.0
+                for line in resp.text.splitlines():
+                    line = line.strip()
+                    if line.startswith("#EXTINF:"):
+                        try:
+                            dur = float(line.split(":")[1].split(",")[0])
+                        except Exception:
+                            dur = 10.0
+                    elif line and not line.startswith("#"):
+                        name = os.path.basename(urllib.parse.urlparse(line).path)
+                        if name in self.downloaded:
+                            continue
+                        seg = session.get(urllib.parse.urljoin(SRC_D, line),
+                                          timeout=15)
+                        seg.raise_for_status()
+                        if self.save_segment(name, seg.content, dur):
+                            progressed = True
+                failures = 0
+                time.sleep(2 if progressed else 3)
+            except Exception as exc:
+                failures += 1
+                print(f"worker{wid} error {failures}: {exc}", flush=True)
+                session = requests.Session()
+                session.headers.update({"User-Agent": UA})
                 time.sleep(min(15, 2 * failures))
 
     # ---- gap backfill by constructed segment names ----
@@ -297,7 +340,7 @@ class SyncWorker:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True,
-                    choices=["job-a", "job-b", "job-c"])
+                    choices=["job-a", "job-b", "job-c", "job-d"])
     ap.add_argument("--test-minutes", type=float, default=0,
                     help="run immediately for N minutes (manual test)")
     args = ap.parse_args()
@@ -324,17 +367,22 @@ def main():
     rec = SyncWorker(outdir, end.timestamp())
     print(f"sync {args.job} {day} until {end.isoformat()} "
           f"-> {outdir}", flush=True)
-    threads = [threading.Thread(target=rec.worker, args=(0,), daemon=True),
-               threading.Thread(target=rec.worker, args=(1,), daemon=True),
-               threading.Thread(target=rec.backfill_loop, daemon=True)]
+    if args.job == "job-d":
+        threads = [threading.Thread(target=rec.worker_hls, args=(0,), daemon=True),
+                   threading.Thread(target=rec.worker_hls, args=(1,), daemon=True)]
+    else:
+        threads = [threading.Thread(target=rec.worker, args=(0,), daemon=True),
+                   threading.Thread(target=rec.worker, args=(1,), daemon=True),
+                   threading.Thread(target=rec.backfill_loop, daemon=True)]
     for t in threads:
         t.start()
     while time.time() < end.timestamp():
         time.sleep(5)
-    try:
-        rec.backfill()
-    except Exception as exc:
-        print(f"final backfill error: {exc}", flush=True)
+    if args.job != "job-d":
+        try:
+            rec.backfill()
+        except Exception as exc:
+            print(f"final backfill error: {exc}", flush=True)
     data = rec.summary(args.job, day, start, end)
     if data["segments"] == 0:
         print("ERROR: no chunks captured", flush=True)
