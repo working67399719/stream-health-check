@@ -4,12 +4,13 @@ on:
     - cron: "20 17 * * *"
     - cron: "20 22 * * 0-4"
     - cron: "20 3 * * 1-5"
+    - cron: "40 12 * * 1-5"
   workflow_dispatch:
     inputs:
       job:
         description: "Job to run"
         type: choice
-        options: [job-a, job-b, job-c]
+        options: [job-a, job-b, job-c, job-d]
         default: job-c
       test_minutes:
         description: "Test mode: run immediately for N minutes (0 = normal window)"
@@ -34,6 +35,7 @@ jobs:
             "20 17 * * *")   echo "job=job-a" >> "$GITHUB_OUTPUT" ;;
             "20 22 * * 0-4") echo "job=job-b" >> "$GITHUB_OUTPUT" ;;
             "20 3 * * 1-5")  echo "job=job-c" >> "$GITHUB_OUTPUT" ;;
+            "40 12 * * 1-5") echo "job=job-d" >> "$GITHUB_OUTPUT" ;;
             *)               echo "job=${{ inputs.job }}" >> "$GITHUB_OUTPUT" ;;
           esac
           echo "date_local=$(TZ=Asia/Hong_Kong date +%F)" >> "$GITHUB_OUTPUT"
