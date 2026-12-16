@@ -344,6 +344,12 @@ def main():
     ap.add_argument("--test-minutes", type=float, default=0,
                     help="run immediately for N minutes (manual test)")
     args = ap.parse_args()
+    global CHANNEL, API_CHANNEL, LIVE_URL
+    if args.job == "job-a":
+        CHANNEL, API_CHANNEL = "881", "1"
+    else:
+        CHANNEL, API_CHANNEL = "903", "2"
+    LIVE_URL = f"https://www.881903.com/live/{CHANNEL}"
 
     if args.test_minutes:
         now = datetime.now(TZ)
