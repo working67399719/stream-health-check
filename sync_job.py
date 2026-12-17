@@ -30,6 +30,10 @@ CHANNEL = "903"
 API_CHANNEL = "2"
 LIVE_URL = f"https://www.881903.com/live/{CHANNEL}"
 SRC_D = "https://rthkradio2-live.akamaized.net/hls/live/2040078/radio2/index_64_a.m3u8"
+# Full-file (unedited) target format: HE-AAC v2 64 kbps (2026-12-17).
+# This job packs raw stream segments without transcoding; the host
+# converts the full file to 64 kbps when the backup is used.
+FULL_FILE_BITRATE_KBPS = 64
 
 # job -> daily window (includes lead time and buffer)
 def window_for(job, day):
@@ -349,6 +353,7 @@ class SyncWorker:
             "captured_seconds": round(sum(r["duration"] for r in
                                           self.downloaded.values()), 1),
             "gaps_seq_ranges": gaps,
+            "full_file_bitrate_kbps": FULL_FILE_BITRATE_KBPS,
             "finished_hkt": datetime.now(TZ).isoformat(),
         }
         with open(os.path.join(self.outdir, "summary.json"), "w") as fh:
