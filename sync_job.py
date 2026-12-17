@@ -71,7 +71,7 @@ def window_for(job, day):
     if job == "job-i":
         if wd != 4:
             return None
-        return at(9, 45), at(12, 10)
+        return at(11, 15), at(12, 10)
     raise ValueError(job)
 
 
