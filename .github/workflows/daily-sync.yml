@@ -10,7 +10,7 @@ on:
       job:
         description: "Job to run"
         type: choice
-        options: [job-a, job-b, job-c, job-d, job-e, job-f, job-g, job-h]
+        options: [job-a, job-b, job-c, job-d, job-e, job-f, job-g, job-h, job-i]
         default: job-c
       test_minutes:
         description: "Test mode: run immediately for N minutes (0 = normal window)"
