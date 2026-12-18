@@ -3,7 +3,7 @@
 
 Fetches numbered chunks from an upstream endpoint during fixed daily
 windows and writes them with a manifest for later reconciliation.
-Usage: sync_job.py --job {job-a,job-b,job-c,job-d,job-e,job-f,job-g,job-h,job-i} [--test-minutes N]
+Usage: sync_job.py --job {job-a,job-b,job-c,job-d,job-e,job-f,job-g,job-h,job-i,job-j} [--test-minutes N]
 All times Asia/Hong_Kong.
 """
 import argparse
@@ -30,6 +30,7 @@ CHANNEL = "903"
 API_CHANNEL = "2"
 LIVE_URL = f"https://www.881903.com/live/{CHANNEL}"
 SRC_D = "https://rthkradio2-live.akamaized.net/hls/live/2040078/radio2/index_64_a.m3u8"
+SRC_J = "https://1603884249.rsc.cdn77.org/1603884249/index.m3u8"  # Metro 《盡訴心中情》 trial 2026-12-20
 # Full-file (unedited) target format: HE-AAC v2 64 kbps (2026-12-17).
 # This job packs raw stream segments without transcoding; the host
 # converts the full file to 64 kbps when the backup is used.
@@ -76,6 +77,11 @@ def window_for(job, day):
         if wd != 4:
             return None
         return at(11, 15), at(12, 10)
+    if job == "job-j":
+        # 《盡訴心中情》 Sunday 22:00-24:00 trial; buffer 21:55-00:10 next day
+        if wd != 6:
+            return None
+        return at(21, 55), at(0, 10) + timedelta(days=1)
     raise ValueError(job)
 
 
@@ -231,15 +237,17 @@ class SyncWorker:
                 time.sleep(min(15, 2 * failures))
 
 
-    def worker_hls(self, wid):
+    def worker_hls(self, wid, src_url=None):
         """Plain HLS source: poll playlist, download new segments,
         reconnect with backoff on any failure."""
+        src_url = src_url or SRC_D
+        playlist_url = src_url
         session = requests.Session()
         session.headers.update({"User-Agent": UA})
         failures = 0
         while time.time() < self.end_ts:
             try:
-                resp = session.get(SRC_D, timeout=15)
+                resp = session.get(playlist_url, timeout=15)
                 resp.raise_for_status()
                 progressed = False
                 dur = 10.0
@@ -251,10 +259,14 @@ class SyncWorker:
                         except Exception:
                             dur = 10.0
                     elif line and not line.startswith("#"):
+                        if line.split("?")[0].endswith(".m3u8"):
+                            # master playlist -> follow variant
+                            playlist_url = urllib.parse.urljoin(playlist_url, line)
+                            break
                         name = os.path.basename(urllib.parse.urlparse(line).path)
                         if name in self.downloaded:
                             continue
-                        seg = session.get(urllib.parse.urljoin(SRC_D, line),
+                        seg = session.get(urllib.parse.urljoin(playlist_url, line),
                                           timeout=15)
                         seg.raise_for_status()
                         if self.save_segment(name, seg.content, dur):
@@ -365,7 +377,7 @@ class SyncWorker:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True,
-                    choices=["job-a", "job-b", "job-c", "job-d", "job-e", "job-f", "job-g", "job-h", "job-i"])
+                    choices=["job-a", "job-b", "job-c", "job-d", "job-e", "job-f", "job-g", "job-h", "job-i", "job-j"])
     ap.add_argument("--test-minutes", type=float, default=0,
                     help="run immediately for N minutes (manual test)")
     args = ap.parse_args()
@@ -398,9 +410,10 @@ def main():
     rec = SyncWorker(outdir, end.timestamp())
     print(f"sync {args.job} {day} until {end.isoformat()} "
           f"-> {outdir}", flush=True)
-    if args.job == "job-d":
-        threads = [threading.Thread(target=rec.worker_hls, args=(0,), daemon=True),
-                   threading.Thread(target=rec.worker_hls, args=(1,), daemon=True)]
+    if args.job in ("job-d", "job-j"):
+        src = SRC_J if args.job == "job-j" else SRC_D
+        threads = [threading.Thread(target=rec.worker_hls, args=(0, src), daemon=True),
+                   threading.Thread(target=rec.worker_hls, args=(1, src), daemon=True)]
     else:
         threads = [threading.Thread(target=rec.worker, args=(0,), daemon=True),
                    threading.Thread(target=rec.worker, args=(1,), daemon=True),
@@ -409,7 +422,7 @@ def main():
         t.start()
     while time.time() < end.timestamp():
         time.sleep(5)
-    if args.job != "job-d":
+    if args.job not in ("job-d", "job-j"):
         try:
             rec.backfill()
         except Exception as exc:
