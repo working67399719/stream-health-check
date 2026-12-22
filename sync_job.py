@@ -164,6 +164,7 @@ class SyncWorker:
         self.end_ts = end_ts
         self.lock = threading.Lock()
         self.downloaded = {}
+        self.keys = set()
         os.makedirs(os.path.join(outdir, "segments"), exist_ok=True)
         self.manifest_path = os.path.join(outdir, "manifest.jsonl")
         if os.path.exists(self.manifest_path):
@@ -171,12 +172,15 @@ class SyncWorker:
                 try:
                     rec = json.loads(line)
                     self.downloaded[rec["seg"]] = rec
+                    self.keys.add(rec.get("key") or rec["seg"])
                 except Exception:
                     pass
 
-    def save_segment(self, name, content, duration, backfilled=False):
+    def save_segment(self, name, content, duration, backfilled=False,
+                     key=None, seq=None):
+        key = key or name
         with self.lock:
-            if name in self.downloaded:
+            if name in self.downloaded or key in self.keys:
                 return False
             path = os.path.join(self.outdir, "segments", name)
             tmp = path + f".tmp{os.getpid()}.{threading.get_ident()}"
@@ -185,7 +189,8 @@ class SyncWorker:
                 fh.flush(); os.fsync(fh.fileno())
             os.replace(tmp, path)
             m = re.search(r"(\d+)\.(?:aac|ts)$", name)
-            rec = {"seg": name, "seq": int(m.group(1)) if m else None,
+            rec = {"seg": name, "key": key,
+                   "seq": seq if seq is not None else (int(m.group(1)) if m else None),
                    "duration": float(duration), "bytes": len(content),
                    "downloaded_at_hkt": datetime.now(TZ).isoformat()}
             if backfilled:
@@ -194,6 +199,7 @@ class SyncWorker:
                 fh.write(json.dumps(rec) + "\n")
                 fh.flush(); os.fsync(fh.fileno())
             self.downloaded[name] = rec
+            self.keys.add(key)
             return True
 
     def worker(self, wid):
@@ -251,9 +257,16 @@ class SyncWorker:
                 resp.raise_for_status()
                 progressed = False
                 dur = 10.0
+                media_seq = None
+                seg_index = 0
                 for line in resp.text.splitlines():
                     line = line.strip()
-                    if line.startswith("#EXTINF:"):
+                    if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
+                        try:
+                            media_seq = int(line.split(":", 1)[1])
+                        except Exception:
+                            media_seq = None
+                    elif line.startswith("#EXTINF:"):
                         try:
                             dur = float(line.split(":")[1].split(",")[0])
                         except Exception:
@@ -263,13 +276,23 @@ class SyncWorker:
                             # master playlist -> follow variant
                             playlist_url = urllib.parse.urljoin(playlist_url, line)
                             break
-                        name = os.path.basename(urllib.parse.urlparse(line).path)
-                        if name in self.downloaded:
+                        # Metro segment basenames repeat every minute
+                        # (e.g. 20-05016.ts under a dated path), so
+                        # de-duplicate on the full segment path and
+                        # name files by media sequence, never basename.
+                        seg_url = urllib.parse.urljoin(playlist_url, line)
+                        key = urllib.parse.urlparse(seg_url).path
+                        seq = (media_seq + seg_index
+                               if media_seq is not None else None)
+                        seg_index += 1
+                        if key in self.keys:
                             continue
-                        seg = session.get(urllib.parse.urljoin(playlist_url, line),
-                                          timeout=15)
+                        base = os.path.basename(key)
+                        name = f"hls_{seq}_{base}" if seq is not None else base
+                        seg = session.get(seg_url, timeout=15)
                         seg.raise_for_status()
-                        if self.save_segment(name, seg.content, dur):
+                        if self.save_segment(name, seg.content, dur,
+                                             key=key, seq=seq):
                             progressed = True
                 failures = 0
                 time.sleep(2 if progressed else 3)
