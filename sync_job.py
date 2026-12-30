@@ -78,10 +78,11 @@ def window_for(job, day):
             return None
         return at(11, 15), at(12, 10)
     if job == "job-k":
-        # One-off: 2026年度叱咤樂壇流行榜頒獎典禮, 2027-01-01 19:00 HKT on 903.
+        # One-off: 2026年度叱咤樂壇流行榜頒獎典禮, 2027-01-01 19:00-24:00 HKT
+        # on 903; buffer to 00:10 next day. Prelude 18:00-19:00 not recorded.
         if (day.year, day.month, day.day) != (2027, 1, 1):
             return None
-        return at(18, 50), at(23, 50)
+        return at(18, 50), at(0, 10) + timedelta(days=1)
     if job == "job-j":
         # 《盡訴心中情》 Sunday 22:00-24:00 trial; buffer 21:55-00:10 next day
         if wd != 6:
