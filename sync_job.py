@@ -3,7 +3,7 @@
 
 Fetches numbered chunks from an upstream endpoint during fixed daily
 windows and writes them with a manifest for later reconciliation.
-Usage: sync_job.py --job {job-a,job-b,job-c,job-d,job-e,job-f,job-g,job-h,job-i,job-j,job-k} [--test-minutes N]
+Usage: sync_job.py --job {job-a,job-b,job-c,job-d,job-e,job-f,job-g,job-h,job-i,job-j,job-k,job-l} [--test-minutes N]
 All times Asia/Hong_Kong.
 """
 import argparse
@@ -79,10 +79,16 @@ def window_for(job, day):
         return at(11, 15), at(12, 10)
     if job == "job-k":
         # One-off: 2026年度叱咤樂壇流行榜頒獎典禮, 2027-01-01 19:00-24:00 HKT
-        # on 903; buffer to 00:10 next day. Prelude 18:00-19:00 not recorded.
+        # on 903; buffer to 00:10 next day.
         if (day.year, day.month, day.day) != (2027, 1, 1):
             return None
         return at(18, 50), at(0, 10) + timedelta(days=1)
+    if job == "job-l":
+        # One-off: 2026年度叱咤樂壇流行榜頒獎典禮前奏, 2027-01-01 18:00-19:00
+        # HKT on 903, recorded and uploaded separately from the awards.
+        if (day.year, day.month, day.day) != (2027, 1, 1):
+            return None
+        return at(17, 58), at(19, 10)
     if job == "job-j":
         # 《盡訴心中情》 Sunday 22:00-24:00 trial; buffer 21:55-00:10 next day
         if wd != 6:
@@ -406,7 +412,7 @@ class SyncWorker:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True,
-                    choices=["job-a", "job-b", "job-c", "job-d", "job-e", "job-f", "job-g", "job-h", "job-i", "job-j", "job-k"])
+                    choices=["job-a", "job-b", "job-c", "job-d", "job-e", "job-f", "job-g", "job-h", "job-i", "job-j", "job-k", "job-l"])
     ap.add_argument("--test-minutes", type=float, default=0,
                     help="run immediately for N minutes (manual test)")
     args = ap.parse_args()
